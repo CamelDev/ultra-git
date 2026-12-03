@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { Check, ChevronDown, Settings } from 'lucide-react'
+import { BrushCleaning, Check, ChevronDown, Settings } from 'lucide-react'
 import type { Identity } from '../../store/useRepoStore'
 
 export type IdentityProviderAcronym = 'SYS' | 'GH' | 'BB' | 'AD' | 'GL'
@@ -60,13 +60,15 @@ export interface IdentityDropdownProps {
   activeIdentityId?: string
   onSelectIdentity: (identityId: string | undefined) => void
   onManageIdentities: () => void
+  onClearLocalCredentials?: () => void | Promise<void>
 }
 
 export const IdentityDropdown: React.FC<IdentityDropdownProps> = ({
   identities,
   activeIdentityId,
   onSelectIdentity,
-  onManageIdentities
+  onManageIdentities,
+  onClearLocalCredentials
 }) => {
   const [isOpen, setIsOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -109,6 +111,11 @@ export const IdentityDropdown: React.FC<IdentityDropdownProps> = ({
     onManageIdentities()
   }
 
+  const handleClearLocalCredentials = async () => {
+    setIsOpen(false)
+    await onClearLocalCredentials?.()
+  }
+
   return (
     <div ref={containerRef} className="identity-dropdown-container">
       <button
@@ -145,16 +152,30 @@ export const IdentityDropdown: React.FC<IdentityDropdownProps> = ({
             <span className="identity-dropdown-header-title">
               Identity
             </span>
-            <button
-              type="button"
-              className="identity-dropdown-cog-btn"
-              onClick={handleOpenSettings}
-              data-testid="log-manage-identities-btn"
-              data-tooltip="Manage Git Identities"
-              aria-label="Manage Git Identities"
-            >
-              <Settings size={13} />
-            </button>
+            <div className="identity-dropdown-header-actions">
+              {onClearLocalCredentials && (
+                <button
+                  type="button"
+                  className="identity-dropdown-cog-btn"
+                  onClick={handleClearLocalCredentials}
+                  data-testid="clear-local-credentials-btn"
+                  data-tooltip="Clear local credentials config"
+                  aria-label="Clear local credentials config"
+                >
+                  <BrushCleaning size={13} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="identity-dropdown-cog-btn"
+                onClick={handleOpenSettings}
+                data-testid="log-manage-identities-btn"
+                data-tooltip="Manage Git Identities"
+                aria-label="Manage Git Identities"
+              >
+                <Settings size={13} />
+              </button>
+            </div>
           </div>
 
           <div className="identity-dropdown-list">

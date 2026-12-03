@@ -110,6 +110,7 @@ interface RepoState {
   removeIdentity: (id: string) => void;
   updateIdentity: (identity: Identity) => void;
   setRepoIdentity: (repoId: string, identityId: string | undefined) => Promise<void>;
+  clearRepoLocalCredentials: (repoId: string) => Promise<void>;
   getConflictSession: (repoId: string) => ConflictSession;
   loadConflictSnapshot: (repoId: string) => Promise<ConflictSession | null>;
   observeConflictSnapshot: (repoId: string) => Promise<ConflictSession | null>;
@@ -528,9 +529,21 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     const normalized = normalizePath(resolvedPath);
     const customData = repoCustomizations[normalized] || {};
     const savedIdentityId: string | undefined = repoIdentities[normalized];
-    const identityId = savedIdentityId && knownIdentities.some(i => i.id === savedIdentityId)
-      ? savedIdentityId
+    const matchedIdentity = savedIdentityId
+      ? knownIdentities.find(i => i.id === savedIdentityId)
       : undefined;
+    const identityId = matchedIdentity?.id;
+
+    if (matchedIdentity) {
+      await window.api.git.setRepositoryIdentity(resolvedPath, {
+        name: matchedIdentity.name,
+        email: matchedIdentity.email,
+        sshKeyPath: matchedIdentity.sshKeyPath,
+        personalAccessToken: matchedIdentity.personalAccessToken,
+        username: matchedIdentity.username,
+        provider: matchedIdentity.provider
+      }).catch(console.error);
+    }
 
     const newRepo: Repository = {
       id,
@@ -575,6 +588,21 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       }
     } catch (e) {
       console.error('Failed to resolve path', e);
+    }
+
+    const currentRepo = repositories.find(r => r.id === activeId);
+    if (currentRepo?.identityId) {
+      const matchedIdentity = get().identities.find(i => i.id === currentRepo.identityId);
+      if (matchedIdentity) {
+        await window.api.git.setRepositoryIdentity(resolvedPath, {
+          name: matchedIdentity.name,
+          email: matchedIdentity.email,
+          sshKeyPath: matchedIdentity.sshKeyPath,
+          personalAccessToken: matchedIdentity.personalAccessToken,
+          username: matchedIdentity.username,
+          provider: matchedIdentity.provider
+        }).catch(console.error);
+      }
     }
 
     set((state) => ({
@@ -656,9 +684,21 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       const normalized = normalizePath(p);
       const customData = repoCustomizations[normalized] || {};
       const savedIdentityId: string | undefined = repoIdentities[normalized];
-      const identityId = savedIdentityId && knownIdentities.some(i => i.id === savedIdentityId)
-        ? savedIdentityId
+      const matchedIdentity = savedIdentityId
+        ? knownIdentities.find(i => i.id === savedIdentityId)
         : undefined;
+      const identityId = matchedIdentity?.id;
+
+      if (matchedIdentity) {
+        await window.api.git.setRepositoryIdentity(p, {
+          name: matchedIdentity.name,
+          email: matchedIdentity.email,
+          sshKeyPath: matchedIdentity.sshKeyPath,
+          personalAccessToken: matchedIdentity.personalAccessToken,
+          username: matchedIdentity.username,
+          provider: matchedIdentity.provider
+        }).catch(console.error);
+      }
 
       return {
         id,
@@ -1031,7 +1071,7 @@ export const useRepoStore = create<RepoState>((set, get) => ({
       localStorage.setItem('repo-identities', JSON.stringify(mappings));
     }
 
-    // Apply to local Git configuration
+    // Apply in-memory per-process override in main process (without mutating .git/config)
     const identity = identities.find(i => i.id === identityId);
     if (identity) {
       await window.api.git.setRepositoryIdentity(repo.path, {
@@ -1045,6 +1085,14 @@ export const useRepoStore = create<RepoState>((set, get) => ({
     } else {
       await window.api.git.setRepositoryIdentity(repo.path, { name: '', email: '', sshKeyPath: undefined, personalAccessToken: undefined, username: undefined, provider: undefined });
     }
+  },
+
+  clearRepoLocalCredentials: async (repoId) => {
+    const { repositories } = get();
+    const repo = repositories.find(r => r.id === repoId);
+    if (!repo) return;
+
+    await window.api.git.clearLocalCredentialsConfig(repo.path);
   },
 
   setRepoCustomName: (repoId: string, customName: string | undefined) => {

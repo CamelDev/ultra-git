@@ -328,9 +328,83 @@ export interface PullResult {
 /** Stash message prefix used to identify auto-stashes created by Smart Pull. */
 export const SMART_PULL_STASH_MESSAGE = 'ultra-git: auto-stash before pull';
 
-// Manage simple-git instances per repository path
+export interface RepositoryIdentity {
+  name?: string;
+  email?: string;
+  sshKeyPath?: string;
+  personalAccessToken?: string;
+  username?: string;
+  provider?: string;
+}
+
+// Manage simple-git instances and in-memory per-process identities per repository path
 const gitInstances = new Map<string, SimpleGit>();
+const repoIdentities = new Map<string, RepositoryIdentity>();
 let gitInstanceFactory: ((repoPath: string) => SimpleGit | null) | null = null;
+
+function normalizeRepoKey(repoPath: string): string {
+  const resolved = resolve(repoPath);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function evictGitInstancesForRepo(repoPath: string): void {
+  const targetKey = normalizeRepoKey(repoPath);
+  for (const cachedPath of Array.from(gitInstances.keys())) {
+    if (normalizeRepoKey(cachedPath) === targetKey) {
+      gitInstances.delete(cachedPath);
+    }
+  }
+}
+
+export function resolveCredentialHelperUsername(identity: RepositoryIdentity): string {
+  if (identity.provider === 'bitbucket') {
+    return identity.username || identity.email || 'x-token-auth';
+  }
+  if (identity.provider === 'gitlab') {
+    return identity.username || 'oauth2';
+  }
+  if (identity.provider === 'github') {
+    return identity.username || 'token';
+  }
+  if (identity.provider === 'azure-devops') {
+    return identity.username || identity.email || 'Personal Access Token';
+  }
+  return identity.username || 'token';
+}
+
+export function buildIdentityConfigPairs(identity: RepositoryIdentity): Array<[string, string]> {
+  const pairs: Array<[string, string]> = [];
+
+  if (identity.name) {
+    pairs.push(['user.name', identity.name]);
+  }
+  if (identity.email) {
+    pairs.push(['user.email', identity.email]);
+  }
+  if (identity.sshKeyPath) {
+    const normalizedPath = identity.sshKeyPath.replace(/\\/g, '/');
+    pairs.push(['core.sshCommand', `ssh -i "${normalizedPath}" -o IdentitiesOnly=yes`]);
+  }
+  if (identity.personalAccessToken) {
+    const escapedToken = identity.personalAccessToken.replace(/"/g, '\\"');
+    const helperUsername = resolveCredentialHelperUsername(identity);
+    pairs.push(['credential.helper', '']);
+    pairs.push([
+      'credential.helper',
+      `!f() { echo "username=${helperUsername}"; echo "password=${escapedToken}"; }; f`
+    ]);
+  }
+
+  return pairs;
+}
+
+export function hasActiveCredentialHelper(repoPath: string): boolean {
+  return Boolean(repoIdentities.get(normalizeRepoKey(repoPath))?.personalAccessToken);
+}
+
+export function getRepositoryIdentity(repoPath: string): RepositoryIdentity | undefined {
+  return repoIdentities.get(normalizeRepoKey(repoPath));
+}
 
 export function setGitInstanceFactory(factory: ((repoPath: string) => SimpleGit | null) | null): void {
   gitInstanceFactory = factory;
@@ -346,20 +420,58 @@ function baseGitEnv(): Record<string, string | undefined> {
   return { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_EDITOR: 'true' };
 }
 
+/**
+ * Builds the child-process environment for a repository, injecting any active
+ * per-repository identity/credential overrides via Git's GIT_CONFIG_* env vars
+ * without mutating `.git/config`.
+ */
+export function buildGitEnv(
+  repoPath: string,
+  extraEnv?: Record<string, string | undefined>
+): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...baseGitEnv(), ...extraEnv };
+  const identity = repoIdentities.get(normalizeRepoKey(repoPath));
+  if (!identity) {
+    return env;
+  }
+
+  const pairs = buildIdentityConfigPairs(identity);
+  if (pairs.length === 0) {
+    return env;
+  }
+
+  const parsedBaseCount = Number.parseInt(env.GIT_CONFIG_COUNT ?? '0', 10);
+  const baseCount = Number.isFinite(parsedBaseCount) && parsedBaseCount > 0 ? parsedBaseCount : 0;
+
+  pairs.forEach(([key, value], index) => {
+    const slot = baseCount + index;
+    env[`GIT_CONFIG_KEY_${slot}`] = key;
+    env[`GIT_CONFIG_VALUE_${slot}`] = value;
+  });
+  env.GIT_CONFIG_COUNT = String(baseCount + pairs.length);
+
+  return env;
+}
+
 export function getGitInstance(repoPath: string): SimpleGit {
   if (gitInstanceFactory) {
     const custom = gitInstanceFactory(repoPath);
     if (custom) return custom;
   }
   if (!gitInstances.has(repoPath)) {
-    const allowedGitEnvs = [
+    const env = buildGitEnv(repoPath);
+    const allowedGitEnvs = Array.from(new Set([
       'GIT_EDITOR',
       'EDITOR',
+      'VISUAL',
+      'PAGER',
+      'GIT_PAGER',
       'GIT_TERMINAL_PROMPT',
       'GIT_OPTIONAL_LOCKS',
       'GIT_CONFIG_GLOBAL',
       'GIT_CONFIG_SYSTEM',
       'GIT_CONFIG_NOSYSTEM',
+      'GIT_CONFIG_COUNT',
       'GIT_SSH_COMMAND',
       'GIT_SSL_NO_VERIFY',
       'GIT_ASKPASS',
@@ -380,8 +492,8 @@ export function getGitInstance(repoPath: string): SimpleGit {
       'GIT_CEILING_DIRECTORIES',
       'GIT_DISCOVERY_ACROSS_FILESYSTEM',
       'GIT_COMMON_DIR',
-      ...Object.keys(process.env).filter(k => k.toUpperCase().startsWith('GIT_'))
-    ];
+      ...Object.keys(env).filter(k => k.toUpperCase().startsWith('GIT_'))
+    ]));
 
     const options: any = {
       baseDir: repoPath,
@@ -389,15 +501,23 @@ export function getGitInstance(repoPath: string): SimpleGit {
       maxConcurrentProcesses: 6,
       trimmed: false,
       config: ['core.editor=true'],
+      allowConfig: [
+        'core.editor',
+        'core.sshCommand',
+        'credential.helper',
+        'user.name',
+        'user.email'
+      ],
       allowEnvironment: allowedGitEnvs,
       unsafe: {
         allowUnsafeCredentialHelper: true,
-        allowUnsafeEditor: true
+        allowUnsafeEditor: true,
+        allowUnsafeSshCommand: true
       }
     };
     // NOTE: simple-git's spawnOptions only honours uid/gid (env is silently dropped),
     // so the child-process environment must be supplied via .env().
-    gitInstances.set(repoPath, simpleGit(options).env(baseGitEnv()));
+    gitInstances.set(repoPath, simpleGit(options).env(env));
   }
   return gitInstances.get(repoPath)!;
 }
@@ -408,6 +528,7 @@ export function setGitInstance(repoPath: string, instance: SimpleGit): void {
 
 export function clearGitInstances(): void {
   gitInstances.clear();
+  repoIdentities.clear();
   gitInstanceFactory = null;
 }
 
@@ -1964,74 +2085,45 @@ export const gitService = {
 
   setRepositoryIdentity: async (
     repoPath: string,
-    identity: {
-      name: string;
-      email: string;
-      sshKeyPath?: string;
-      personalAccessToken?: string;
-      username?: string;
-      provider?: string;
-    }
+    identity: RepositoryIdentity | null | undefined
   ) => {
+    const key = normalizeRepoKey(repoPath);
+    const hasOverride = Boolean(
+      identity &&
+      (identity.name || identity.email || identity.sshKeyPath || identity.personalAccessToken)
+    );
+
+    if (hasOverride && identity) {
+      repoIdentities.set(key, {
+        name: identity.name,
+        email: identity.email,
+        sshKeyPath: identity.sshKeyPath,
+        personalAccessToken: identity.personalAccessToken,
+        username: identity.username,
+        provider: identity.provider
+      });
+    } else {
+      repoIdentities.delete(key);
+    }
+
+    evictGitInstancesForRepo(repoPath);
+    return { success: true };
+  },
+
+  clearLocalCredentialsConfig: async (repoPath: string) => {
     if (process.env.ULTRA_GIT_TESTING === 'true' && resolve(repoPath) === resolve(process.cwd())) {
       console.log(`git.ts: Skipping git configuration modification for main workspace CWD repository: ${repoPath}`);
       return { success: true };
     }
 
     const git = getGitInstance(repoPath);
-    if (identity.name) {
-      await git.addConfig('user.name', identity.name, false, 'local');
-    } else {
+    const keysToUnset = ['user.name', 'user.email', 'core.sshCommand', 'credential.helper'];
+    for (const configKey of keysToUnset) {
       try {
-        await git.raw(['config', '--local', '--unset-all', 'user.name']);
-      } catch (e: any) {
-        console.error('git.ts: Failed to unset user.name:', e.message);
+        await git.raw(['config', '--local', '--unset-all', configKey]);
+      } catch {
+        // Ignore when key is not present in local .git/config
       }
-    }
-
-    if (identity.email) {
-      await git.addConfig('user.email', identity.email, false, 'local');
-    } else {
-      try {
-        await git.raw(['config', '--local', '--unset-all', 'user.email']);
-      } catch (e: any) {
-        console.error('git.ts: Failed to unset user.email:', e.message);
-      }
-    }
-
-    if (identity.sshKeyPath) {
-      const normalizedPath = identity.sshKeyPath.replace(/\\/g, '/');
-      await git.addConfig('core.sshCommand', `ssh -i "${normalizedPath}" -o IdentitiesOnly=yes`, false, 'local');
-    } else {
-      try {
-        await git.raw(['config', '--local', '--unset-all', 'core.sshCommand']);
-      } catch (e: any) {
-        console.error('git.ts: Failed to unset core.sshCommand:', e.message);
-      }
-    }
-
-    try {
-      await git.raw(['config', '--local', '--unset-all', 'credential.helper']);
-    } catch (e: any) {
-      // Ignore if not set
-    }
-
-    if (identity.personalAccessToken) {
-      const escapedToken = identity.personalAccessToken.replace(/"/g, '\\"');
-      let helperUsername = 'token';
-      if (identity.provider === 'bitbucket') {
-        helperUsername = identity.username || identity.email || 'x-token-auth';
-      } else if (identity.provider === 'gitlab') {
-        helperUsername = identity.username || 'oauth2';
-      } else if (identity.provider === 'github') {
-        helperUsername = identity.username || 'token';
-      } else if (identity.provider === 'azure-devops') {
-        helperUsername = identity.username || identity.email || 'Personal Access Token';
-      } else if (identity.username) {
-        helperUsername = identity.username;
-      }
-      await git.raw(['config', '--local', '--add', 'credential.helper', '']);
-      await git.raw(['config', '--local', '--add', 'credential.helper', `!f() { echo "username=${helperUsername}"; echo "password=${escapedToken}"; }; f`]);
     }
 
     return { success: true };
@@ -2361,13 +2453,13 @@ export const gitService = {
         return { unpushed: Array.from(localTags.keys()), diverged: [] };
       }
 
-      // Prevent interactive prompts during background refresh; disable osxkeychain helper on macOS only
-      const lsRemoteArgs = process.platform === 'darwin'
+      // Prevent interactive prompts during background refresh; disable osxkeychain helper on macOS only when no PAT identity is active
+      const lsRemoteArgs = process.platform === 'darwin' && !hasActiveCredentialHelper(repoPath)
         ? ['-c', 'credential.helper=', 'ls-remote', '--tags', remoteName]
         : ['ls-remote', '--tags', remoteName];
 
       const lsRemotePromise = git
-        .env({ ...baseGitEnv(), GIT_TERMINAL_PROMPT: '0' })
+        .env(buildGitEnv(repoPath, { GIT_TERMINAL_PROMPT: '0' }))
         .raw(lsRemoteArgs);
       lsRemotePromise.catch(() => {}); // Suppress dangling rejection on timeout
 

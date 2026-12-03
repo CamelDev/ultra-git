@@ -76,10 +76,10 @@ New to UltraGIT? Here is how to get up and running in 60 seconds.
 - **Set Remote**: Configure remote URL and name. If the repository doesn't exist on GitHub or GitLab, UltraGIT can **auto-create it** using your API token.
 
 ### 5. Configure Your Identity
-- Open **Identity Profiles** from the settings area.
-- Create a profile with your Git name, email, and SSH private key.
-- Paste a GitHub, GitLab, or Bitbucket API token — UltraGIT validates it, downloads your avatar, and auto-fills your details.
-- Select a profile per repository; it automatically configures `user.name`, `user.email`, and `core.sshCommand`.
+- Repositories default to **None (system default)** (`SYS`), using your existing Git and system credential configuration as-is.
+- Open **Identity Profiles** from the Identity dropdown or settings menu to create reusable profiles (name, email, SSH private key, and GitHub/GitLab/Bitbucket/Azure DevOps PAT).
+- Selecting a profile for a repository applies its identity and credentials **per Git process** via environment variables — your repository's `.git/config` is never modified.
+- If a repository already has old local `user.name`, `user.email`, `core.sshCommand`, or `credential.helper` entries in `.git/config`, click the **brush** icon (`Clear local credentials config`) in the Identity dropdown header to unset them on demand.
 
 ---
 
@@ -126,10 +126,13 @@ New to UltraGIT? Here is how to get up and running in 60 seconds.
 - **Sync Panel**: Pull, push, set upstream, and auto-create remote repos on GitHub/GitLab.
 
 ### 👤 Developer Identity Profiles
-- **Multi-Identity Manager**: Create and select profiles for different repositories.
+- **Multi-Identity Manager**: Create and select profiles per repository, or leave a repository on **System Default (`SYS`)**.
 - **SSH Private Keys**: Configure per-repo SSH commands with file browse dialog.
 - **API Token Integration**: Connect GitHub, GitLab, or Bitbucket tokens — validates, downloads avatar, auto-fills Git config.
-- **Automatic Git Config**: Modifies local repo config on profile select and cleans up on removal.
+- **Per-Process Credentials Override (Non-Destructive)**: Rather than writing `user.name`, `user.email`, `core.sshCommand`, or plaintext tokens into `.git/config`, UltraGIT keeps the active profile per repository in memory and injects overrides into each spawned Git subprocess using Git's `GIT_CONFIG_COUNT` / `GIT_CONFIG_KEY_*` / `GIT_CONFIG_VALUE_*` environment variables.
+  - All Git operations (commits, pulls, pushes, fetches, remote tag checks, and conflict `--continue` commits) automatically use the selected profile.
+  - `.git/config` stays completely untouched, so CLI `git` and other tools are unaffected, tokens are never written to disk or passed on the command line, and crashes never leave stale config behind.
+- **Clear Local Credentials Config**: A dedicated **brush** button next to the settings icon in the Identity dropdown lets you explicitly unset legacy local `user.name`, `user.email`, `core.sshCommand`, and `credential.helper` entries from a repository's `.git/config` whenever needed.
 
 ### 📝 Active Changes (Working Directory)
 - **Staged & Unstaged Columns**: File lists with status badges (`M`, `A`, `D`, `?`) and rename indicators.

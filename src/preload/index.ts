@@ -53,6 +53,7 @@ const api = {
     getStashFileDiff: (repoPath: string, index: number, filePath: string, oldPath?: string, status?: string, isUntracked?: boolean) => 
       ipcRenderer.invoke('git:getStashFileDiff', repoPath, index, filePath, oldPath, status, isUntracked),
     setRepositoryIdentity: (repoPath: string, identity: any) => ipcRenderer.invoke('git:setRepositoryIdentity', repoPath, identity),
+    clearLocalCredentialsConfig: (repoPath: string) => ipcRenderer.invoke('git:clearLocalCredentialsConfig', repoPath),
     validateToken: (provider: string, token: string, email?: string) => ipcRenderer.invoke('git:validateToken', { provider, token, email }),
     createRemoteRepo: (provider: string, token: string, repoName: string, makePublic: boolean) => 
       ipcRenderer.invoke('git:createRemoteRepo', { provider, token, repoName, makePublic }),

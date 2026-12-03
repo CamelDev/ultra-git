@@ -42,7 +42,8 @@ const GraphView: React.FC<GraphViewProps> = ({ onOpenConflictResolver, onConflic
     setSelectedCommitHash, 
     refreshRepo, 
     identities, 
-    setRepoIdentity, 
+    setRepoIdentity,
+    clearRepoLocalCredentials,
     previewBranch, 
     previewCommits, 
     previewCommitLimit, 
@@ -1876,6 +1877,7 @@ const GraphView: React.FC<GraphViewProps> = ({ onOpenConflictResolver, onConflic
               activeIdentityId={activeRepo.identityId}
               onSelectIdentity={(identityId) => setRepoIdentity(activeRepo.id, identityId)}
               onManageIdentities={() => setIdentitiesModalOpen(true)}
+              onClearLocalCredentials={() => clearRepoLocalCredentials(activeRepo.id)}
             />
           </div>
         </div>

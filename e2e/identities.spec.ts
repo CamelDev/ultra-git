@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { execFileSync } from 'child_process'
 import { launchElectronApp, addRepoViaUI } from './helpers/launcher'
 import { GitSandbox } from './helpers/git-sandbox'
 import path from 'path'
@@ -273,6 +274,10 @@ test.describe('Git Identities Feature', () => {
       const initialCredHelper = await sandbox.git.raw(['config', '--local', 'credential.helper']).catch(() => '')
       expect(initialCredHelper.trim()).toBe('')
 
+      // Record original sandbox local git config — per-process overrides must NOT modify .git/config
+      const originalLocalName = (await sandbox.git.raw(['config', '--local', 'user.name']).catch(() => '')).trim()
+      const originalLocalEmail = (await sandbox.git.raw(['config', '--local', 'user.email']).catch(() => '')).trim()
+
       // Select Github - CamelDev explicitly from the dropdown
       await selectDropdown.click()
       await page.locator('[data-identity-label="Github - CamelDev"]').click()
@@ -281,14 +286,20 @@ test.describe('Git Identities Feature', () => {
       await expect(selectDropdown).toHaveAttribute('data-selected-identity', /^[a-z0-9]+$/)
       await expect(selectDropdown).toHaveAttribute('data-provider-acronym', 'GH')
 
-      // Check native git config using sandbox
-      let userName = await sandbox.git.raw(['config', '--local', 'user.name'])
-      let userEmail = await sandbox.git.raw(['config', '--local', 'user.email'])
-      let credHelper = await sandbox.git.raw(['config', '--local', 'credential.helper'])
+      // Verify .git/config was NOT mutated by selecting the identity
+      expect((await sandbox.git.raw(['config', '--local', 'user.name']).catch(() => '')).trim()).toBe(originalLocalName)
+      expect((await sandbox.git.raw(['config', '--local', 'user.email']).catch(() => '')).trim()).toBe(originalLocalEmail)
+      expect((await sandbox.git.raw(['config', '--local', 'credential.helper']).catch(() => '')).trim()).toBe('')
 
-      expect(userName.trim()).toBe('InTheLoop.pro')
-      expect(userEmail.trim()).toBe('human@intheloop.pro')
-      expect(credHelper.trim()).toContain('valid_token')
+      // Make a commit via UI and verify it uses the per-process override identity
+      fs.writeFileSync(path.join(sandbox.dir, 'override-commit-1.txt'), 'first override\n')
+      await sandbox.git.add('override-commit-1.txt')
+      await page.waitForTimeout(1500)
+      await page.fill('[data-testid="commit-message-input"]', 'Commit with GitHub override')
+      await page.click('[data-testid="commit-btn"]')
+      await expect.poll(async () => {
+        return (await sandbox.git.raw(['log', '-1', '--format=%an|%ae'])).trim()
+      }, { timeout: 10000 }).toBe('InTheLoop.pro|human@intheloop.pro')
 
       // 3. Re-open modal and test Edit mode
       await cogBtn.click()
@@ -314,41 +325,54 @@ test.describe('Git Identities Feature', () => {
       await page.click('[data-testid="identities-close-btn"]')
       await page.waitForTimeout(500)
 
-      // Verify local repository configurations adapted dynamically
-      userName = await sandbox.git.raw(['config', '--local', 'user.name'])
-      userEmail = await sandbox.git.raw(['config', '--local', 'user.email'])
-      expect(userName.trim()).toBe('Jane Edited')
-      expect(userEmail.trim()).toBe('jane.edited@company.com')
+      // Verify .git/config is still untouched and the edited identity is applied to new commits
+      expect((await sandbox.git.raw(['config', '--local', 'user.name']).catch(() => '')).trim()).toBe(originalLocalName)
+      fs.writeFileSync(path.join(sandbox.dir, 'override-commit-2.txt'), 'second override\n')
+      await sandbox.git.add('override-commit-2.txt')
+      await page.waitForTimeout(1500)
+      await page.fill('[data-testid="commit-message-input"]', 'Commit with edited override')
+      await page.click('[data-testid="commit-btn"]')
+      await expect.poll(async () => {
+        return (await sandbox.git.raw(['log', '-1', '--format=%an|%ae'])).trim()
+      }, { timeout: 10000 }).toBe('Jane Edited|jane.edited@company.com')
 
-      // 4. Test delete profile unsets configurations
+      // 4. Test delete profile reverts to system default (sandbox local config)
       await cogBtn.click()
       await manageBtn.click()
       const deleteBtn = page.locator('[data-testid="delete-profile-GitHub - Edited Profile"]')
       await deleteBtn.click()
       await page.click('[data-testid="identities-close-btn"]')
+      await expect(selectDropdown).toHaveAttribute('data-selected-identity', '')
+      await expect(selectDropdown).toHaveAttribute('data-provider-acronym', 'SYS')
 
-      // Poll to check that git config parameters are unset/cleared
-      let nameCleared = false
-      for (let i = 0; i < 15; i++) {
-        const val = await sandbox.git.raw(['config', '--local', 'user.name'])
-        if (!val || val.trim() === '') {
-          nameCleared = true
-          break
-        }
-        await page.waitForTimeout(200)
-      }
-      expect(nameCleared).toBe(true)
+      fs.writeFileSync(path.join(sandbox.dir, 'override-commit-3.txt'), 'fallback commit\n')
+      await sandbox.git.add('override-commit-3.txt')
+      await page.waitForTimeout(1500)
+      await page.fill('[data-testid="commit-message-input"]', 'Commit after delete')
+      await page.click('[data-testid="commit-btn"]')
+      await expect.poll(async () => {
+        return (await sandbox.git.raw(['log', '-1', '--format=%an|%ae'])).trim()
+      }, { timeout: 10000 }).toBe(`${originalLocalName}|${originalLocalEmail}`)
 
-      let helperCleared = false
-      for (let i = 0; i < 15; i++) {
-        const val = await sandbox.git.raw(['config', '--local', 'credential.helper'])
-        if (!val || val.trim() === '') {
-          helperCleared = true
-          break
+      // 5. Test brush button explicitly clears legacy local credentials config
+      execFileSync('git', ['-C', sandbox.dir, 'config', '--local', 'core.sshCommand', 'ssh -i /legacy/key'])
+      execFileSync('git', ['-C', sandbox.dir, 'config', '--local', 'credential.helper', 'store'])
+      await selectDropdown.click()
+      const clearBtn = page.locator('[data-testid="clear-local-credentials-btn"]')
+      await expect(clearBtn).toBeVisible()
+      await expect(clearBtn).toHaveAttribute('data-tooltip', 'Clear local credentials config')
+      await clearBtn.click()
+
+      const readLocalConfig = (key: string) => {
+        try {
+          return execFileSync('git', ['-C', sandbox.dir, 'config', '--local', key], { encoding: 'utf8' }).trim()
+        } catch {
+          return ''
         }
-        await page.waitForTimeout(200)
       }
-      expect(helperCleared).toBe(true)
+      await expect.poll(() => {
+        return `${readLocalConfig('user.name')}|${readLocalConfig('user.email')}|${readLocalConfig('core.sshCommand')}|${readLocalConfig('credential.helper')}`
+      }, { timeout: 10000 }).toBe('|||')
 
     } finally {
       await app.close()
@@ -464,19 +488,19 @@ test.describe('Git Identities Feature', () => {
       await expect(selectDropdown).toHaveAttribute('data-selected-identity', /^[a-z0-9]+$/)
       await expect(selectDropdown).toHaveAttribute('data-provider-acronym', 'BB')
 
-      // Poll to check that the Git config uses the dynamic username
-      let helperSet = false
-      let credHelper = ''
-      for (let i = 0; i < 15; i++) {
-        credHelper = await sandbox.git.raw(['config', '--local', 'credential.helper'])
-        if (credHelper.trim().includes('username=bb_camel')) {
-          helperSet = true
-          break
-        }
-        await page.waitForTimeout(200)
-      }
-      expect(helperSet).toBe(true)
-      expect(credHelper.trim()).toContain('password=valid_bb_token')
+      // Verify .git/config was NOT modified (no plaintext token written to local config)
+      const credHelper = (await sandbox.git.raw(['config', '--local', 'credential.helper']).catch(() => '')).trim()
+      expect(credHelper).toBe('')
+
+      // Verify commits use the Bitbucket profile via per-process override
+      fs.writeFileSync(path.join(sandbox.dir, 'bb-commit.txt'), 'bitbucket override\n')
+      await sandbox.git.add('bb-commit.txt')
+      await page.waitForTimeout(1500)
+      await page.fill('[data-testid="commit-message-input"]', 'Commit with Bitbucket profile')
+      await page.click('[data-testid="commit-btn"]')
+      await expect.poll(async () => {
+        return (await sandbox.git.raw(['log', '-1', '--format=%an|%ae'])).trim()
+      }, { timeout: 10000 }).toBe('Bitbucket Camel|bitbucket@cameldev.com')
 
     } finally {
       await app.close()

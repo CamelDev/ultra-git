@@ -20,6 +20,7 @@ const mockApi = {
     getTags: vi.fn().mockResolvedValue({ success: true, data: [] }),
     getUnpushedTags: vi.fn().mockResolvedValue({ success: true, data: [] }),
     setRepositoryIdentity: vi.fn().mockResolvedValue({ success: true }),
+    clearLocalCredentialsConfig: vi.fn().mockResolvedValue({ success: true }),
     getMergeStatus: vi.fn().mockResolvedValue({ success: true, data: { inProgress: false } }),
     conflictSnapshot: vi.fn().mockResolvedValue({ success: false }),
   },
@@ -481,6 +482,7 @@ describe('useRepoStore identity defaults', () => {
     mockLocalStorage.clear();
     useRepoStore.setState({ repositories: [], activeId: null, identities: [], conflictSessions: {} });
     mockApi.git.setRepositoryIdentity.mockClear();
+    mockApi.git.clearLocalCredentialsConfig.mockClear();
   });
 
   it('keeps open tabs on system credentials when adding the first identity', async () => {
@@ -550,7 +552,16 @@ describe('useRepoStore identity defaults', () => {
     expect(repos.find(r => r.path === '/repo-unmapped')?.identityId).toBeUndefined();
     expect(repos.find(r => r.path === '/repo-mapped')?.identityId).toBe('id-valid');
     expect(repos.find(r => r.path === '/repo-stale')?.identityId).toBeUndefined();
-    expect(mockApi.git.setRepositoryIdentity).not.toHaveBeenCalled();
+    // Only the repo with a valid saved identity should sync to main-process per-process registry
+    expect(mockApi.git.setRepositoryIdentity).toHaveBeenCalledTimes(1);
+    expect(mockApi.git.setRepositoryIdentity).toHaveBeenCalledWith('/repo-mapped', {
+      name: 'Valid User',
+      email: 'valid@example.com',
+      sshKeyPath: undefined,
+      personalAccessToken: undefined,
+      username: undefined,
+      provider: 'github'
+    });
   });
 
   it('persists explicit setRepoIdentity selection and clears it back to system default', async () => {
@@ -593,5 +604,14 @@ describe('useRepoStore identity defaults', () => {
       username: undefined,
       provider: undefined
     });
+  });
+
+  it('clears local credentials config explicitly via clearRepoLocalCredentials', async () => {
+    await useRepoStore.getState().addRepo('/repo-clear-local');
+    const repoId = useRepoStore.getState().repositories[0].id;
+
+    await useRepoStore.getState().clearRepoLocalCredentials(repoId);
+    expect(mockApi.git.clearLocalCredentialsConfig).toHaveBeenCalledTimes(1);
+    expect(mockApi.git.clearLocalCredentialsConfig).toHaveBeenCalledWith('/repo-clear-local');
   });
 });

@@ -485,12 +485,26 @@ app.whenReady().then(() => {
   })
 
   ipcMain.handle('git:setRepositoryIdentity', async (_, repoPath, identity) => {
-    console.log('Main Process: git:setRepositoryIdentity called for path:', repoPath, 'with identity:', identity)
+    const redactedIdentity = identity
+      ? { ...identity, personalAccessToken: identity.personalAccessToken ? '[REDACTED]' : undefined }
+      : identity
+    console.log('Main Process: git:setRepositoryIdentity called for path:', repoPath, 'with identity:', redactedIdentity)
     try {
       const data = await gitService.setRepositoryIdentity(repoPath, identity)
       return { success: true, data }
     } catch (error: any) {
       console.error('Main Process: git:setRepositoryIdentity failed:', error.message)
+      return { success: false, error: error.message }
+    }
+  })
+
+  ipcMain.handle('git:clearLocalCredentialsConfig', async (_, repoPath) => {
+    console.log('Main Process: git:clearLocalCredentialsConfig called for path:', repoPath)
+    try {
+      const data = await gitService.clearLocalCredentialsConfig(repoPath)
+      return { success: true, data }
+    } catch (error: any) {
+      console.error('Main Process: git:clearLocalCredentialsConfig failed:', error.message)
       return { success: false, error: error.message }
     }
   })
