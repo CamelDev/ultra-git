@@ -343,6 +343,65 @@ test.describe('Multi-Repo Tab System', () => {
     }
   });
 
+  test('should close tab settings popover on mouse out and color change confirmation', async () => {
+    const { app, page } = await launchElectronApp({ disableDefaultTab: true });
+
+    try {
+      await app.evaluate(async ({ ipcMain }, sandboxPath) => {
+        ipcMain.removeHandler('dialog:openDirectory');
+        ipcMain.handle('dialog:openDirectory', async () => {
+          return { canceled: false, path: sandboxPath };
+        });
+      }, sandbox.dir);
+
+      const landingOpenBtn = page.locator('[data-testid="landing-open-repo-btn"]');
+      await expect(landingOpenBtn).toBeVisible();
+      await landingOpenBtn.click();
+
+      const tabs = page.locator('[data-testid="repo-tab"]');
+      await expect(tabs).toHaveCount(1);
+
+      const setTabSettingsBtn = tabs.first().locator('[data-testid="set-tab-settings-btn"]');
+      const settingsPopover = page.locator('[data-testid="tab-settings-popover"]');
+
+      // 1. Hides on mouse out after entering popover
+      await setTabSettingsBtn.click();
+      await expect(settingsPopover).toBeVisible();
+
+      const box = await settingsPopover.boundingBox();
+      expect(box).not.toBeNull();
+      await page.mouse.move(box!.x + box!.width / 2, box!.y + box!.height / 2);
+      await page.mouse.move(box!.x + box!.width + 40, box!.y + box!.height + 40);
+      await expect(settingsPopover).toBeHidden();
+
+      // 2. Hides on preset color swatch click
+      await setTabSettingsBtn.click();
+      await expect(settingsPopover).toBeVisible();
+      await settingsPopover.locator('[data-testid="color-swatch-#ef4444"]').click();
+      await expect(settingsPopover).toBeHidden();
+
+      // 3. Stays open while picking custom color, hides on custom color confirmation
+      await setTabSettingsBtn.click();
+      await expect(settingsPopover).toBeVisible();
+      const customColorInput = settingsPopover.locator('[data-testid="tab-custom-color-input"]');
+      const box2 = await settingsPopover.boundingBox();
+      expect(box2).not.toBeNull();
+      await page.mouse.move(box2!.x + box2!.width / 2, box2!.y + box2!.height / 2);
+      await customColorInput.dispatchEvent('click');
+
+      await page.mouse.move(box2!.x + box2!.width + 40, box2!.y + box2!.height + 40);
+      await expect(settingsPopover).toBeVisible();
+
+      await customColorInput.evaluate((el: HTMLInputElement) => {
+        el.value = '#10b981';
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      await expect(settingsPopover).toBeHidden();
+    } finally {
+      await app.close();
+    }
+  });
+
   test('should display recent repositories dropdown, allow removing with trash icon, and handle opening', async () => {
     const { app, page } = await launchElectronApp({ disableDefaultTab: true });
 

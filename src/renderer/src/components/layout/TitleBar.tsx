@@ -80,6 +80,8 @@ const TitleBar: React.FC = () => {
   const cogRef = useRef<SVGSVGElement>(null)
   const dropdownRef = useRef<HTMLDivElement>(null)
   const tabSettingsRef = useRef<HTMLDivElement>(null)
+  const colorInputRef = useRef<HTMLInputElement>(null)
+  const isPickingColorRef = useRef(false)
   const addRepoBtnRef = useRef<HTMLDivElement>(null)
   const addRepoDropdownRef = useRef<HTMLDivElement>(null)
 
@@ -273,8 +275,9 @@ const TitleBar: React.FC = () => {
     }
   }, [isAddRepoDropdownOpen])
 
-  // Handle outside clicks and Escape to close tab settings popover
+  // Handle outside clicks, Escape, and color confirmation to close tab settings popover
   useEffect(() => {
+    isPickingColorRef.current = false
     if (!tabSettingsTabId) return
     const handleClickOutside = (event: MouseEvent) => {
       const target = event.target as Node
@@ -287,11 +290,18 @@ const TitleBar: React.FC = () => {
         setTabSettingsTabId(null)
       }
     }
+    const colorInput = colorInputRef.current
+    const handleColorConfirm = () => {
+      isPickingColorRef.current = false
+      setTabSettingsTabId(null)
+    }
     document.addEventListener('mousedown', handleClickOutside)
     window.addEventListener('keydown', handleKeyDown)
+    colorInput?.addEventListener('change', handleColorConfirm)
     return () => {
       document.removeEventListener('mousedown', handleClickOutside)
       window.removeEventListener('keydown', handleKeyDown)
+      colorInput?.removeEventListener('change', handleColorConfirm)
     }
   }, [tabSettingsTabId])
 
@@ -584,6 +594,14 @@ const TitleBar: React.FC = () => {
           style={{ position: 'fixed', top: tabSettingsPos.top, left: tabSettingsPos.left }}
           data-testid="tab-settings-popover"
           onClick={(e) => e.stopPropagation()}
+          onMouseEnter={() => {
+            isPickingColorRef.current = false
+          }}
+          onMouseLeave={() => {
+            if (!isPickingColorRef.current) {
+              setTabSettingsTabId(null)
+            }
+          }}
         >
           <div className="tab-settings-header">Tab Settings</div>
 
@@ -637,7 +655,10 @@ const TitleBar: React.FC = () => {
                   key={c}
                   className="color-swatch"
                   style={{ backgroundColor: c }}
-                  onClick={() => setRepoTabColor(tabSettingsTabId, c)}
+                  onClick={() => {
+                    setRepoTabColor(tabSettingsTabId, c)
+                    setTabSettingsTabId(null)
+                  }}
                   data-testid={`color-swatch-${c}`}
                 />
               ))}
@@ -646,15 +667,22 @@ const TitleBar: React.FC = () => {
               <label className="custom-color-label">
                 <span>Custom:</span>
                 <input
+                  ref={colorInputRef}
                   type="color"
                   value={repositories.find(r => r.id === tabSettingsTabId)?.customColor || '#3b82f6'}
+                  onClick={() => {
+                    isPickingColorRef.current = true
+                  }}
                   onChange={(e) => setRepoTabColor(tabSettingsTabId, e.target.value)}
                   data-testid="tab-custom-color-input"
                 />
               </label>
               <button
                 className="reset-color-btn"
-                onClick={() => setRepoTabColor(tabSettingsTabId, undefined)}
+                onClick={() => {
+                  setRepoTabColor(tabSettingsTabId, undefined)
+                  setTabSettingsTabId(null)
+                }}
                 data-testid="reset-tab-color-btn"
               >
                 <RotateCcw size={11} />
