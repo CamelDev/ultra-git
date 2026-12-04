@@ -80,6 +80,7 @@ New to UltraGIT? Here is how to get up and running in 60 seconds.
 - Open **Identity Profiles** from the Identity dropdown or settings menu to create reusable profiles (name, email, SSH private key, and GitHub/GitLab/Bitbucket/Azure DevOps PAT).
 - Selecting a profile for a repository applies its identity and credentials **per Git process** via environment variables — your repository's `.git/config` is never modified.
 - If a repository already has old local `user.name`, `user.email`, `core.sshCommand`, or `credential.helper` entries in `.git/config`, click the **brush** icon (`Clear local credentials config`) in the Identity dropdown header to unset them on demand.
+- On Windows, **System Default** relies on **Git Credential Manager** (bundled with Git for Windows) for the corporate sign-in popup. See [Corporate Sign-In on Windows](#-corporate-sign-in-on-windows-git-credential-manager) if pulls/pushes fail or no login window appears.
 
 ---
 
@@ -266,6 +267,41 @@ Creates a portable AppImage.
 bun run build:all
 ```
 - **Output**: `dist/UltraGIT-1.0.5.AppImage`
+
+---
+
+## 🔐 Corporate Sign-In on Windows (Git Credential Manager)
+
+When a repository uses **System Default (`SYS`)**, UltraGIT uses whatever credential helper your Git installation is configured with. For corporate accounts (Azure DevOps, GitHub Enterprise with SSO, etc.) this should be **Git Credential Manager (GCM)**, which ships with [Git for Windows](https://git-scm.com/download/win). With GCM installed, the first pull/push shows a **Microsoft sign-in popup** where you log in with your company account and complete MFA; the token is then cached in Windows Credential Manager.
+
+> **Symptom without GCM:** pulls, pushes or fetches against a corporate remote fail or appear to hang, because Git has no way to ask you for credentials from inside a desktop app.
+
+### Setup / Fix
+
+1. **Install or update Git for Windows** (includes GCM). If Git is already installed, update it with:
+   ```bash
+   git update-git-for-windows
+   ```
+   Older GCM versions are known to fail against Azure DevOps.
+2. **Check the configured helper**:
+   ```bash
+   git config --show-origin --get-all credential.helper
+   ```
+   It should show `manager`. If it is empty, set it:
+   ```bash
+   git config --global credential.helper manager
+   ```
+3. **Clear stale cached credentials**: open **Windows Credential Manager → Windows Credentials** and remove every entry starting with `git:https://dev.azure.com` (and `git:https://<org>@dev.azure.com` if present).
+4. **Pull or push again** in UltraGIT (or `git push` in a terminal). The Microsoft sign-in window should appear — use your company account and finish MFA.
+
+> **Note:** If the repository has an Identity Profile with a **Personal Access Token** selected, UltraGIT injects its own credential helper for that repository and GCM is bypassed, so no popup appears. Switch the repository back to **System Default (`SYS`)** to use the corporate sign-in.
+
+### If no sign-in window appears
+- Update Git for Windows (step 1).
+- Alternatively, create a **Personal Access Token** in Azure DevOps (*User settings → Personal access tokens*, scope **Code: Read & write**) and either enter it when Git prompts for a password, or add it to an Identity Profile in UltraGIT.
+
+### If it still fails after a fresh sign-in
+- Your account may lack push rights to the repository, or the target branch (often `main`) may be protected by a branch policy. On Azure DevOps the error then usually reads `TF402455: Pushes to this branch are not permitted`. Push to a feature branch and open a pull request instead.
 
 ---
 
