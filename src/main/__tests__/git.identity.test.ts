@@ -43,6 +43,23 @@ describe('Per-process repository identity & credential overrides', () => {
     }
   });
 
+  it('runs simple-git commands (log) for a repo with an active PAT + SSH identity', async () => {
+    const repo = createTempRepo();
+    tempDirs.push(repo);
+    await gitService.setRepositoryIdentity(repo, {
+      name: 'GH User',
+      email: 'gh@example.com',
+      sshKeyPath: 'C:\\Users\\dev\\.ssh\\id_ed25519',
+      personalAccessToken: 'ghp_dummy',
+      username: 'gh_handle',
+      provider: 'github'
+    });
+
+    const log: any = await gitService.log(repo, 10);
+    const entries = Array.isArray(log) ? log : log?.all ?? log?.commits ?? [];
+    expect(JSON.stringify(entries)).toContain('initial commit');
+  });
+
   it('leaves GIT_CONFIG_COUNT untouched when repo uses System Default', () => {
     const repo = path.join(os.tmpdir(), 'sys-default-repo');
     const env = buildGitEnv(repo);

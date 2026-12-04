@@ -56,6 +56,9 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .agents/worktrees/
 .agents/node_modules/
 
+# Claude Code machine-local settings
+.claude/settings.local.json
+
 # Playwright test results and reports
 test-results/
 playwright-report/

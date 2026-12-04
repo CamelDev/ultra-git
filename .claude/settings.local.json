@@ -1,7 +1,0 @@
-{
-  "permissions": {
-    "allow": [
-      "Bash(node verify-scrollbars.mjs.tmp.mjs)"
-    ]
-  }
-}

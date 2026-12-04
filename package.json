@@ -1,6 +1,6 @@
 {
   "name": "ultra-git",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "UltraGIT - The ultimate git client",
   "author": "InTheLoop.pro",
   "main": "./out/main/index.js",

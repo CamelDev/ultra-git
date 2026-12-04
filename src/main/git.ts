@@ -512,7 +512,10 @@ export function getGitInstance(repoPath: string): SimpleGit {
       unsafe: {
         allowUnsafeCredentialHelper: true,
         allowUnsafeEditor: true,
-        allowUnsafeSshCommand: true
+        allowUnsafeSshCommand: true,
+        // Per-repo identities are injected via GIT_CONFIG_COUNT/KEY_n/VALUE_n (see buildGitEnv);
+        // simple-git >= 4 rejects every command carrying those env vars unless this is enabled.
+        allowUnsafeConfigEnvCount: true
       }
     };
     // NOTE: simple-git's spawnOptions only honours uid/gid (env is silently dropped),
